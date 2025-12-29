@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Top10 Voice Chat</title>
+    <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+    <style>
+      body {
+        background: #0f172a;
+        color: #e5e7eb;
+        font-family: Arial;
+        text-align: center;
+      }
+      button {
+        padding: 10px 16px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+      }
+      .user {
+        margin: 10px;
+        padding: 10px;
+        border-radius: 10px;
+        background: #111827;
+        display: inline-block;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>🎙️ Top10 — Voice Room</h1>
+    <button id="joinBtn">Join Voice</button>
+    <div id="users"></div>
+
+    <script>
+      const socket = io();
+      const peers = {};
+      let stream = null;
+
+      const usersDiv = document.getElementById("users");
+      document.getElementById("joinBtn").onclick = async () => {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        socket.emit("join");
+      };
+
+      socket.on("user-joined", async (id) => {
+        const peer = new RTCPeerConnection();
+        peers[id] = peer;
+
+        stream.getTracks().forEach((t) => peer.addTrack(t, stream));
+
+        peer.ontrack = (e) => addAudio(id, e.streams[0]);
+        peer.onicecandidate = (e) => {
+          if (e.candidate)
+            socket.emit("signal", {
+              to: id,
+              signal: { candidate: e.candidate },
+            });
+        };
+
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        socket.emit("signal", {
+          to: id,
+          signal: { desc: peer.localDescription },
+        });
+      });
+
+      socket.on("signal", async ({ from, signal }) => {
+        let peer = peers[from];
+        if (!peer) {
+          peer = new RTCPeerConnection();
+          peers[from] = peer;
+
+          stream.getTracks().forEach((t) => peer.addTrack(t, stream));
+
+          peer.ontrack = (e) => addAudio(from, e.streams[0]);
+          peer.onicecandidate = (e) => {
+            if (e.candidate)
+              socket.emit("signal", {
+                to: from,
+                signal: { candidate: e.candidate },
+              });
+          };
+        }
+
+        if (signal.desc) {
+          await peer.setRemoteDescription(signal.desc);
+          if (signal.desc.type === "offer") {
+            const answer = await peer.createAnswer();
+            await peer.setLocalDescription(answer);
+            socket.emit("signal", {
+              to: from,
+              signal: { desc: peer.localDescription },
+            });
+          }
+        } else if (signal.candidate) {
+          await peer.addIceCandidate(signal.candidate);
+        }
+      });
+
+      socket.on("user-left", (id) => {
+        if (peers[id]) peers[id].close();
+        delete peers[id];
+        removeAudio(id);
+      });
+
+      function addAudio(id, stream) {
+        if (document.getElementById(id)) return;
+        const div = document.createElement("div");
+        div.id = id;
+        div.className = "user";
+        div.innerHTML = "User: " + id.slice(0, 5);
+        const audio = document.createElement("audio");
+        audio.srcObject = stream;
+        audio.autoplay = true;
+        div.appendChild(audio);
+        usersDiv.appendChild(div);
+      }
+
+      function removeAudio(id) {
+        const el = document.getElementById(id);
+        if (el) el.remove();
+      }
+    </script>
+  </body>
+</html>
