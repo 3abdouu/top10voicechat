@@ -1,54 +1,47 @@
 const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
-const path = require("path");
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  cors: { origin: "*" }
+});
 
-app.use(express.static(path.join(__dirname, "public")));
+app.use(express.static("public"));
 
 let users = {}; // socket.id -> nickname
 
-io.on("connection", (socket) => {
-  socket.on("join", (name) => {
-    users[socket.id] = name || "Guest";
+io.on("connection", socket => {
 
-    // notify others
-    socket.broadcast.emit("user-joined", {
-      id: socket.id,
-      name: users[socket.id],
-    });
+  socket.on("join", nickname => {
+    users[socket.id] = nickname;
 
-    // send current users to new user
-    socket.emit("user-list", users);
+    io.emit("user-list", Object.values(users));
+    io.emit("user-joined", nickname);
   });
 
-  // text messages
-  socket.on("chat-message", (msg) => {
-    io.emit("chat-message", {
-      name: users[socket.id],
-      text: msg,
-      time: new Date().toLocaleTimeString(),
-    });
-  });
-
-  // WebRTC signaling relay
-  socket.on("signal", (data) => {
+  socket.on("signal", data => {
     io.to(data.to).emit("signal", {
       from: socket.id,
-      signal: data.signal,
+      signal: data.signal
+    });
+  });
+
+  socket.on("chat-message", msg => {
+    io.emit("chat-message", {
+      nickname: users[socket.id],
+      msg
     });
   });
 
   socket.on("disconnect", () => {
-    io.emit("user-left", socket.id);
+    const name = users[socket.id];
     delete users[socket.id];
+    io.emit("user-left", name);
+    io.emit("user-list", Object.values(users));
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () =>
-  console.log("Top10 Voice server running on port " + PORT)
-);
+server.listen(PORT, () => console.log("Server running on", PORT));
